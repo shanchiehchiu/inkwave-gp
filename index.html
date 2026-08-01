@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INKWAVE GP</title>
+  <style>
+    /* 全域重置:遊戲畫布滿版,HUD 疊加層由 src/ui 動態建構 */
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #16214a; }
+    #app { position: fixed; inset: 0; }
+    #app canvas { display: block; width: 100%; height: 100%; }
+    #hud-root {
+      position: fixed; inset: 0; pointer-events: none;
+      font-family: "Avenir Next", "Futura", "Trebuchet MS", "PingFang TC", sans-serif;
+      user-select: none; -webkit-user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <div id="hud-root"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
