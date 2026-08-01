@@ -10,6 +10,14 @@ export class Rng {
     this.s = seed >>> 0
   }
 
+  /**
+   * 重新播種(就地)。刻意提供而非叫呼叫端 new 一個新的 —— 子系統可能持有
+   * 這個實例的參考,換物件會讓部分系統繼續用舊資料流。
+   */
+  reseed(seed: number): void {
+    this.s = seed >>> 0
+  }
+
   /** [0, 1) */
   next(): number {
     let t = (this.s += 0x6d2b79f5)

@@ -12,8 +12,6 @@ export interface InputState {
   steer: number
   /** 漂移鍵按住中 */
   drift: boolean
-  /** 本幀是否按下確認(Enter/Space) */
-  confirmPressed: boolean
   /** 本幀是否按下重新開始(R) */
   restartPressed: boolean
   /** 本幀是否按下靜音切換(M) */
@@ -30,7 +28,6 @@ export class Input {
     brake: 0,
     steer: 0,
     drift: false,
-    confirmPressed: false,
     restartPressed: false,
     mutePressed: false,
   }
@@ -61,7 +58,6 @@ export class Input {
     const right = k.has('KeyD') || k.has('ArrowRight') ? 1 : 0
     s.steer = right - left
     s.drift = k.has('ShiftLeft') || k.has('ShiftRight') || k.has('Space')
-    s.confirmPressed = this.pressedThisFrame.has('Enter') || this.pressedThisFrame.has('Space')
     s.restartPressed = this.pressedThisFrame.has('KeyR')
     s.mutePressed = this.pressedThisFrame.has('KeyM')
     this.pressedThisFrame.clear()

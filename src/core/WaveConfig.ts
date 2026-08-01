@@ -65,9 +65,6 @@ export const PACKED_WAVES: PackedWave[] = WAVES.map((w) => {
   return { dx, dz, k, omega, amp: w.amplitude, q, phase: w.phase }
 })
 
-/** 波高總和(用於估計浪峰閾值、相機安全高度等) */
-export const TOTAL_AMPLITUDE = WAVES.reduce((s, w) => s + w.amplitude, 0)
-
 /**
  * Gerstner 位移:輸入「靜止平面上的取樣點」(x, z),輸出該點的位移向量。
  * 注意:這不是「(x,z) 處的水面高度」—— Gerstner 波會做水平位移。
@@ -138,6 +135,19 @@ const vec3 WAVE_DIR_K[WAVE_COUNT] = vec3[](
 const vec4 WAVE_AQOP[WAVE_COUNT] = vec4[](
   ${ampQOm}
 );
+
+/**
+ * 主湧浪(WAVES[0])的相位正弦。
+ * 水面著色需要一個「有方向的」純量:六道波疊加後的高度/坡度是各向同性的干涉場,
+ * 直接拿去分色帶會變成迷彩斑塊;把主湧浪單獨拉出來,色帶才會順著湧浪拉長成條紋。
+ */
+float swellSin(vec2 p, float t) {
+  vec3 dk = WAVE_DIR_K[0];
+  vec4 aq = WAVE_AQOP[0];
+  return sin(dk.z * dot(dk.xy, p) - aq.z * t + aq.w);
+}
+/** 主湧浪的傳播方向(單位向量;直接展開常數,避免 const 初始化用到陣列索引) */
+const vec2 SWELL_DIR = vec2(${f(PACKED_WAVES[0].dx)}, ${f(PACKED_WAVES[0].dz)});
 
 vec3 gerstnerDisplace(vec2 p, float t) {
   vec3 d = vec3(0.0);

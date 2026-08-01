@@ -1,95 +1,110 @@
 import * as THREE from 'three'
-import { oceanGLSL } from '../core/WaveConfig'
-import { PALETTE } from '../core/Palette'
-import { TOON_GLOBALS } from '../rendering/ToonMaterial'
 import type { GameContext } from '../core/Context'
+import { OceanSurface } from './OceanSurface'
+import { WakeRibbons } from './WakeRibbons'
+import { SprayParticles } from './SprayParticles'
 
 /**
- * 【暫時版】海面 —— 驗證 Gerstner GLSL 同源產生與基本分帶配色。
- * 完整版(水面子系統)將以本 API 為契約重寫:
- *   - 環形重心網格(近密遠疏)+ 無縫跟隨相機
- *   - 波峰泡沫、船體泡沫環、尾流緞帶、水花粒子
- *   - 量化 sparkle 高光
- * API 契約:constructor(ctx) / update(dt) / root 加進場景
+ * 海面系統總管 —— API 契約:constructor(ctx) / update(dt) / root。
+ *
+ * 組成(draw call 預算:水面本體 1、緞帶 1、粒子 1):
+ *   - OceanSurface:無限放射狀網格 + 賽璐璐水色/波峰泡沫/船環/sparkle shader
+ *   - WakeRibbons:四船尾流緞帶(合併單一幾何)
+ *   - SprayParticles:落水與漂移水花(InstancedMesh)
+ *
+ * 船體泡沫環的 (x, z, 強度, 半徑) 由本類每幀寫入 uniform:
+ * 強度隨速度增強、空中歸零(帶平滑,避免瞬間彈跳)。
  */
 export class Ocean {
   readonly root = new THREE.Group()
-  private mat: THREE.ShaderMaterial
-  private mesh: THREE.Mesh
   private ctx: GameContext
+  private surface: OceanSurface
+  private wake: WakeRibbons
+  private spray: SprayParticles
+  /** 每艘船泡沫環強度的平滑值 */
+  private ringStrength = new Float32Array(4)
+  /** 每艘船最後觸水位置(滯空時環留在原地衰減,不跟著船飛) */
+  private ringX = new Float32Array(4)
+  private ringZ = new Float32Array(4)
+  private lastSim: number
 
   constructor(ctx: GameContext) {
     this.ctx = ctx
-    const size = 900
-    const seg = 340
-    const geo = new THREE.PlaneGeometry(size, size, seg, seg)
-    geo.rotateX(-Math.PI / 2)
+    this.lastSim = ctx.simTime
+    this.surface = new OceanSurface()
+    this.wake = new WakeRibbons(ctx)
+    this.spray = new SprayParticles(ctx)
+    this.root.add(this.surface.mesh, this.wake.mesh, this.spray.mesh)
 
-    this.mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uDeep: { value: new THREE.Color(PALETTE.waterDeep) },
-        uMid: { value: new THREE.Color(PALETTE.waterMid) },
-        uCrest: { value: new THREE.Color(PALETTE.waterCrest) },
-        uFoam: { value: new THREE.Color(PALETTE.foam) },
-        uHazeColor: TOON_GLOBALS.uHazeColor,
-        uFogNear: TOON_GLOBALS.uFogNear,
-        uFogFar: TOON_GLOBALS.uFogFar,
-        uSunDir: TOON_GLOBALS.uSunDir,
-      },
-      vertexShader: /* glsl */ `
-        ${oceanGLSL()}
-        uniform float uTime;
-        varying vec3 vWorldPos;
-        varying vec3 vNormal;
-        varying float vHeight;
-        void main() {
-          vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
-          vec3 d = gerstnerDisplace(wp.xz, uTime);
-          wp += d;
-          vHeight = d.y;
-          vNormal = gerstnerNormal(wp.xz - d.xz, uTime);
-          vWorldPos = wp;
-          gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uDeep;
-        uniform vec3 uMid;
-        uniform vec3 uCrest;
-        uniform vec3 uFoam;
-        uniform vec3 uHazeColor;
-        uniform vec3 uSunDir;
-        uniform float uFogNear;
-        uniform float uFogFar;
-        varying vec3 vWorldPos;
-        varying vec3 vNormal;
-        varying float vHeight;
-        void main() {
-          // 依波高分帶:硬邊界
-          float w = fwidth(vHeight) * 1.5 + 1e-4;
-          float b1 = smoothstep(0.35 - w, 0.35 + w, vHeight);
-          float b2 = smoothstep(-0.45 - w, -0.45 + w, vHeight);
-          vec3 col = mix(uDeep, mix(uMid, uCrest, b1), b2);
-          // 波峰白沫閾值(暫時版:純高度觸發)
-          float foamB = smoothstep(1.05 - w, 1.05 + w, vHeight);
-          col = mix(col, uFoam, foamB);
-          float dist = distance(cameraPosition, vWorldPos);
-          col = mix(col, uHazeColor, smoothstep(uFogNear, uFogFar, dist));
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
+    // 落水事件 → 水花爆發(事件在物理步內發出,快進時也不漏接)
+    ctx.events.on('land', (payload) => {
+      const p = payload as { boat: number; impact: number }
+      if (p && typeof p.boat === 'number') this.spray.burstLand(p.boat, p.impact ?? 0.5)
     })
-    this.mesh = new THREE.Mesh(geo, this.mat)
-    this.mesh.frustumCulled = false
-    this.root.add(this.mesh)
   }
 
-  update(_dt: number): void {
-    this.mat.uniforms.uTime.value = this.ctx.simTime
-    // 跟隨相機(以網格單位對齊,避免頂點取樣點游移)
-    const cell = 900 / 340
-    this.mesh.position.x = Math.round(this.ctx.camera.position.x / cell) * cell
-    this.mesh.position.z = Math.round(this.ctx.camera.position.z / cell) * cell
+  /** 重來一場:泡沫環、尾流、水花全部歸零 */
+  reset(): void {
+    this.ringStrength.fill(0)
+    this.ringX.fill(0)
+    this.ringZ.fill(0)
+    this.lastSim = this.ctx.simTime
+    for (const u of this.surface.boatUniform) u.set(0, 0, 0, 0)
+    this.wake.reset()
+    this.spray.reset()
+  }
+
+  update(dt: number): void {
+    const t = this.ctx.simTime
+
+    // 截圖工具的決定性快進(advanceTo)不會呼叫表演層:
+    // 偵測到模擬時間跳躍時,回填尾流與漂移水花,讓截圖忠實反映遊玩畫面。
+    const jumped = t - this.lastSim > 0.5
+    if (jumped) {
+      this.wake.backfill()
+      this.spray.backfillDrift()
+    }
+    this.lastSim = t
+
+    // ── 船體泡沫環 uniform ──
+    const boats = this.ctx.boats
+    for (let i = 0; i < 4; i++) {
+      const u = this.surface.boatUniform[i]
+      const boat = boats[i]
+      if (!boat) {
+        u.z = 0
+        continue
+      }
+      // 靜止/慢速時幾乎無泡沫,速度夠快才浮現(避免糊成一片靜態色塊)
+      const target = Math.min(Math.max(boat.speed - 1.2, 0) * 0.07, 1.1)
+      if (boat.airborne) {
+        if (jumped) {
+          // 快進後滯空:最後觸水點未知,以船正下方近似、給殘餘強度
+          this.ringX[i] = boat.position.x
+          this.ringZ[i] = boat.position.z
+          this.ringStrength[i] = target * 0.55
+        } else {
+          // 滯空:環留在最後觸水點,原地慢速消散(跳浪的節奏感)
+          this.ringStrength[i] *= Math.max(0, 1 - dt * 1.6)
+        }
+      } else {
+        this.ringX[i] = boat.position.x
+        this.ringZ[i] = boat.position.z
+        // 觸水:快速吸附到目標強度(快進時直接吸附)
+        const smooth = jumped ? 1 : Math.min(1, dt * 8)
+        this.ringStrength[i] += (target - this.ringStrength[i]) * smooth
+      }
+      u.set(
+        this.ringX[i],
+        this.ringZ[i],
+        this.ringStrength[i],
+        1.15 + Math.min(boat.speed * 0.035, 0.85) // 半徑隨速度略增;收得很緊,否則會變成船坐在一灘白色顏料上
+      )
+    }
+
+    const cam = this.ctx.camera.position
+    this.surface.update(t, cam.x, cam.z)
+    this.wake.update(dt)
+    this.spray.update(dt)
   }
 }

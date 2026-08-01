@@ -9,7 +9,11 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "shot": "node tools/screenshot.mjs"
+    "shot": "node tools/screenshot.mjs",
+    "e2e": "node tools/e2e.mjs",
+    "test:restart": "node tools/restart-equivalence.mjs",
+    "test:camera": "node tools/camera-checks.mjs",
+    "test:all": "npm run typecheck && npm run test:restart && npm run test:camera && npm run e2e"
   },
   "dependencies": {
     "three": "^0.178.0"

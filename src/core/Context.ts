@@ -32,6 +32,23 @@ export interface GameContext {
 export const TOTAL_LAPS = 3
 export const BOAT_COUNT = 4
 
+/**
+ * 重來一場:把既有船況就地改回起跑狀態。
+ * 必須就地改 —— 各子系統(船體網格、騎士骨架、尾流)都持有這個物件的參考,
+ * 換成新物件它們會繼續更新舊的那顆。
+ * 用解構把「三個要 .copy() 的參考欄位」挑掉、其餘純量整包 Object.assign,
+ * 這樣日後 BoatState 新增純量欄位會自動被涵蓋,不會漏重置。
+ */
+export function resetBoatState(b: BoatState): void {
+  const { position, quaternion, velocity, lapTimes, ...scalars } = createBoatState(b.index)
+  b.position.copy(position)
+  b.quaternion.copy(quaternion)
+  b.velocity.copy(velocity)
+  b.lapTimes.length = 0
+  b.lapTimes.push(...lapTimes)
+  Object.assign(b, scalars)
+}
+
 /** 建立一艘船的初始狀態(index 0 = 玩家) */
 export function createBoatState(index: number): BoatState {
   const grid = startGridPose(index)

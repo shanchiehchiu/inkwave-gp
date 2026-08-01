@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { Input, type InputState } from './core/Input'
 import { EventBus } from './core/Events'
 import { Rng } from './core/Rng'
-import { createBoatState, BOAT_COUNT, TOTAL_LAPS, type GameContext } from './core/Context'
+import { createBoatState, resetBoatState, BOAT_COUNT, TOTAL_LAPS, type GameContext } from './core/Context'
 import type { RaceInfo } from './core/types'
 import { Ocean } from './water/Ocean'
 import { Sky } from './rendering/Sky'
@@ -35,6 +35,8 @@ export class Game {
 
   private accumulator = 0
   private static readonly FIXED_DT = 1 / 60
+  /** 建構時的種子(重來一場要用同一顆重新播種) */
+  private readonly seed: number
 
   // ── 自適應像素比:效能是品質需求 ──
   private pixelRatio: number
@@ -52,13 +54,15 @@ export class Game {
     const race: RaceInfo = { phase: 'countdown', countdown: 3, raceTime: 0, totalLaps: TOTAL_LAPS }
     const boats = Array.from({ length: BOAT_COUNT }, (_, i) => createBoatState(i))
 
+    this.seed = opts.seed ?? 20260801
+
     this.ctx = {
       scene,
       camera,
       renderer,
       input: new Input(),
       events: new EventBus(),
-      rng: new Rng(opts.seed ?? 20260801),
+      rng: new Rng(this.seed),
       boats,
       race,
       simTime: 0,
@@ -81,6 +85,39 @@ export class Game {
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
     this.onResize()
     window.addEventListener('resize', () => this.onResize())
+  }
+
+  /**
+   * 重來一場(就地重置,不重載頁面)。
+   *
+   * 不變式:restart() 之後的狀態,必須與「同種子重新開機」逐欄位相同。
+   * 這條不變式才是重點 —— 有了它,重置的完整性可以用「重開一場快進到 T」
+   * 對「全新開機快進到 T」比對來驗證,而不是靠人工檢查有沒有漏掉哪個欄位。
+   *
+   * 為了守住它,rng 重新播種後,子系統的 reset() 必須照「建構順序」呼叫,
+   * 而且各自要重跑建構時消耗的抽樣(Sky 的雲、ChaseCamera 的震動相位、
+   * RaceManager 重建 AIDriver 的個性偏移),否則整條隨機資料流會錯位。
+   *
+   * 相對整頁重載的好處:著色器/幾何/材質全部留在 GPU,不需要重編譯暖機。
+   */
+  restart(): void {
+    this.ctx.rng.reseed(this.seed)
+    this.ctx.simTime = 0
+    this.accumulator = 0
+    this.frameTimes.length = 0
+    this.lastFrameStart = 0
+    for (const b of this.ctx.boats) resetBoatState(b)
+
+    // ↓ 順序即建構順序,不可調換(見上方 rng 資料流說明)
+    this.sky.reset()
+    this.ocean.reset()
+    this.boats.reset()
+    this.race.reset()
+    this.riders.reset()
+    this.cameraRig.reset()
+    this.hud.reset()
+    this.audio.reset()
+    // PostPipeline 無每場狀態(只有 RT 與材質),不需重置
   }
 
   private onResize(): void {

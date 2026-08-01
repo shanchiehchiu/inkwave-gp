@@ -34,9 +34,6 @@ export const courseCurve = new THREE.CatmullRomCurve3(COURSE_POINTS, true, 'cent
 
 export const COURSE_LENGTH = courseCurve.getLength()
 
-/** 賽道可行寬度(公尺):偏離中心線超過此值視為離開賽道走壞線 */
-export const COURSE_WIDTH = 46
-
 const _tmp = new THREE.Vector3()
 
 export function coursePointAt(u: number, out: THREE.Vector3): THREE.Vector3 {
